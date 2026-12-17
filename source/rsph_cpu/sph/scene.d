@@ -1,5 +1,6 @@
 module rsph_cpu.sph.scene;
 
+import rsph_cpu.sph.spatial_hash : SpatialHash;
 import std.algorithm.mutation : swap;
 import std.exception : enforce;
 import std.range.primitives : isInfinite;
@@ -8,10 +9,6 @@ import std.traits : ForeachType;
 /// Returns acceleration for one particle. CPU workers may call the field concurrently.
 alias ForceField(Particle) = Particle.PhysicsDomain.Acceleration delegate(ref const Particle particle);
 alias ParticleInitializer(Particle) = void delegate(size_t index, ref Particle particle);
-
-private void eachNeighbour(Storage, Particle, Length, F)(ref Storage particles, ref const Particle center, Length h, scope F visit) {
-    assert(0, "unimplemented");
-}
 
 struct SceneBuilder(Runtime) {
     private Runtime runtime;
@@ -115,6 +112,7 @@ class Scene(Runtime, Integrator) {
     private Runtime runtime;
     private Integrator integrator;
     private ForceField!Particle[] forceFields;
+    private SpatialHash!Particle neighbours;
     ParticleStorage particles;
 
     private this(Runtime runtime, Integrator integrator) {
@@ -138,20 +136,21 @@ class Scene(Runtime, Integrator) {
             enforce(mu >= 0 && isFinite(mu), "SPH requires finite, nonnegative dynamic viscosity");
         }
 
-        runtime.device.each(particles, (ref Particle p) {
+        neighbours.rebuild(particles[], runtime.model.h);
+        runtime.device.each(particles, (size_t i, ref Particle p) {
             p.density = 0;
             sph.updateDensity!D(runtime.model, p, p);
-            particles.eachNeighbour(p, runtime.model.h, (ref const Particle neighbour) {
+            neighbours.eachNeighbour(i, (ref const Particle neighbour) {
                 sph.updateDensity!D(runtime.model, p, neighbour);
             });
             enforce(p.density > 0 && isFinite(p.density), "SPH requires a finite, positive density");
             sph.calcPressure!D(runtime.model, p);
         });
 
-        runtime.device.each(particles, (ref Particle p) {
+        runtime.device.each(particles, (size_t i, ref Particle p) {
             static if (isFloatingPoint!(D.Acceleration)) p.acceleration = 0;
             else p.acceleration = D.Acceleration.init;
-            particles.eachNeighbour(p, runtime.model.h, (ref const Particle neighbour) {
+            neighbours.eachNeighbour(i, (ref const Particle neighbour) {
                 sph.calcInternalAcceleration!D(runtime.model, p, neighbour);
                 static if (hasViscosity) {
                     if (mu > 0) sph.calcViscosityAcceleration!D(runtime.model, p, neighbour, mu);
