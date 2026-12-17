@@ -12,16 +12,13 @@ struct SPHParticle(D) if (isSPHDomain!D) {
     D.Pressure pressure = 0;
     D.SpecificInternalEnergy specificInternalEnergy = 0;
 
-    private D.Mass _restMass;
-    private D.Density _restMassDensity;
+    D.Mass restMass;
+    D.Density restMassDensity;
 
     this(D.Mass restMass, D.Density restMassDensity) {
-        _restMass = restMass;
-        _restMassDensity = restMassDensity;
+        this.restMass = restMass;
+        this.restMassDensity = restMassDensity;
     }
-
-    @property D.Mass restMass() const { return _restMass; }
-    @property D.Density restMassDensity() const { return _restMassDensity; }
 }
 
 unittest {
@@ -37,14 +34,14 @@ unittest {
     alias P = SPHParticle!D;
     static assert(isSPHParticle!P);
     static assert(is(P.PhysicsDomain == D));
-    static assert(!__traits(compiles, { P p; p.restMass = 2.0; }));
-    static assert(!__traits(compiles, { P p; p.restMassDensity = 5.0; }));
 
     auto config = Config!(CPU, Model)(new CPU(), Model());
     auto runtime = config.build!(P, P[])();
     auto base = runtime.newBuilder();
     static assert(!__traits(hasMember, typeof(base), "build"));
-    auto particle = runtime.Particle(2.0, 1000.0);
+    P particle;
+    particle.restMass = 2.0;
+    particle.restMassDensity = 1000.0;
     particle.position = D.Position(1, 2, 3);
     base.addParticle(particle);
     auto builder = base.withIntegrator(SemiImplicitEuler());
@@ -72,12 +69,20 @@ unittest {
 
     alias Storage = Appender!(TaggedParticle[]);
     auto tagged = config.build!(TaggedParticle, Storage)();
-    auto taggedBuilder = tagged.newBuilder().withIntegrator(SemiImplicitEuler());
-    auto scene = taggedBuilder.addParticle(TaggedParticle(particle, 42)).build();
+    TaggedParticle* slot;
+    auto taggedBuilder = tagged.newBuilder()
+        .addParticles(1, (size_t i, ref TaggedParticle p) {
+            slot = &p;
+            p.state = particle;
+            p.id = 42;
+        })
+        .withIntegrator(SemiImplicitEuler());
+    auto scene = taggedBuilder.build();
     auto other = taggedBuilder.addParticle(TaggedParticle(particle, 7)).build();
     static assert(is(tagged.Particle == TaggedParticle));
     static assert(is(typeof(scene.particles) == Storage));
     assert(scene.particles.data.length == 1);
+    assert(slot is &scene.particles.data[0]);
     assert(other.particles.data.length == 1);
     assert(other.particles.data[0].id == 7);
     tagged.device.each(scene.particles, (ref TaggedParticle p) { p.density += p.restMass; });

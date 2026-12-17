@@ -1,6 +1,13 @@
 module rsph_cpu.sph.scene;
 
 import std.algorithm.mutation : swap;
+import std.exception : enforce;
+import std.range.primitives : isInfinite;
+import std.traits : ForeachType;
+
+/// Returns acceleration for one particle. CPU workers may call the field concurrently.
+alias ForceField(Particle) = Particle.PhysicsDomain.Acceleration delegate(ref const Particle particle);
+alias ParticleInitializer(Particle) = void delegate(size_t index, ref Particle particle);
 
 private void eachNeighbour(Storage, Particle, Length, F)(ref Storage particles, ref const Particle center, Length h, scope F visit) {
     assert(0, "unimplemented");
@@ -9,6 +16,7 @@ private void eachNeighbour(Storage, Particle, Length, F)(ref Storage particles, 
 struct SceneBuilder(Runtime) {
     private Runtime runtime;
     private Runtime.ParticleStorage particles;
+    private ForceField!(Runtime.Particle)[] forceFields;
 
     this(Runtime runtime) {
         this.runtime = runtime;
@@ -19,9 +27,46 @@ struct SceneBuilder(Runtime) {
         return this;
     }
 
+    /// Appends particles from a finite iterable in a single pass.
+    ref SceneBuilder addParticles(R)(auto ref R source) return
+        if (!isInfinite!R && is(ForeachType!R : Runtime.Particle))
+    {
+        foreach (p; source) addParticle(p);
+        return this;
+    }
+
+    /// Initializes new particles in place, with indices starting at zero for each batch.
+    ref SceneBuilder addParticles()(size_t count, scope ParticleInitializer!(Runtime.Particle) initialize) return {
+        if (count == 0) return this;
+        enforce(initialize !is null, "A particle initializer must be callable");
+        auto start = particles.length;
+        auto end = start + count;
+        enforce(end >= start, "Particle count overflow");
+
+        static if (__traits(compiles, particles.length = end)) {
+            particles.length = end;
+            scope (failure) particles.length = start;
+            foreach (i; 0 .. count) initialize(i, particles[start + i]);
+        } else {
+            particles.reserve(end);
+            scope (failure) particles.shrinkTo(start);
+            foreach (i; 0 .. count) {
+                particles ~= Runtime.Particle.init;
+                initialize(i, particles[][$ - 1]);
+            }
+        }
+        return this;
+    }
+
+    ref SceneBuilder addForceField(ForceField!(Runtime.Particle) field) return {
+        enforce(field !is null, "A force field must be callable");
+        forceFields ~= field;
+        return this;
+    }
+
     auto withIntegrator(Integrator)(Integrator integrator) {
         auto builder = SceneBuilderWithIntegrator!(Runtime, Integrator)(SceneBuilder(runtime), integrator);
-        swap(particles, builder.base.particles);
+        swap(this, builder.base);
         return builder;
     }
 }
@@ -35,10 +80,28 @@ struct SceneBuilderWithIntegrator(Runtime, Integrator) {
         return this;
     }
 
+    ref SceneBuilderWithIntegrator addParticles(R)(auto ref R source) return
+        if (!isInfinite!R && is(ForeachType!R : Runtime.Particle))
+    {
+        base.addParticles(source);
+        return this;
+    }
+
+    ref SceneBuilderWithIntegrator addParticles()(size_t count, scope ParticleInitializer!(Runtime.Particle) initialize) return {
+        base.addParticles(count, initialize);
+        return this;
+    }
+
+    ref SceneBuilderWithIntegrator addForceField(ForceField!(Runtime.Particle) field) return {
+        base.addForceField(field);
+        return this;
+    }
+
     // TODO: Panic if build wasnt invoked
     Scene!(Runtime, Integrator) build() {
         auto scene = new Scene!(Runtime, Integrator)(base.runtime, integrator);
         swap(base.particles, scene.particles);
+        swap(base.forceFields, scene.forceFields);
 
         // base.runtime.registerScene(scene);
         return scene;
@@ -51,6 +114,7 @@ class Scene(Runtime, Integrator) {
 
     private Runtime runtime;
     private Integrator integrator;
+    private ForceField!Particle[] forceFields;
     ParticleStorage particles;
 
     private this(Runtime runtime, Integrator integrator) {
@@ -60,7 +124,6 @@ class Scene(Runtime, Integrator) {
 
     void step()(Particle.PhysicsDomain.Time dt) {
         import sph = rsph_core.generic.sph;
-        import std.exception : enforce;
         import std.math : isFinite;
         import std.traits : isFloatingPoint;
 
@@ -94,6 +157,13 @@ class Scene(Runtime, Integrator) {
                     if (mu > 0) sph.calcViscosityAcceleration!D(runtime.model, p, neighbour, mu);
                 }
             });
+
+            if (forceFields.length) {
+                // Every field sees the same particle state before external acceleration.
+                auto acceleration = p.acceleration;
+                foreach (field; forceFields) acceleration = acceleration + field(p);
+                p.acceleration = acceleration;
+            }
         });
 
         runtime.device.each(particles, (ref Particle p) {
@@ -118,6 +188,68 @@ version (unittest) {
         auto runtime = Config!(CPU, Model)(new CPU(settings), model).build!(TestParticle, Storage)();
         return runtime.newBuilder().withIntegrator(SemiImplicitEuler());
     }
+}
+
+unittest {
+    import std.algorithm : equal, filter, map;
+    import std.range : iota;
+
+    auto first = [TestParticle(1, 1)];
+    auto rest = iota(2, 7).filter!(i => i % 2 == 0).map!(i => TestParticle(i, 1));
+    auto scene = testBuilder()
+        .addParticles(first)
+        .addParticles(first[0 .. 0])
+        .addParticles(rest)
+        .build();
+
+    assert(scene.particles.map!(p => p.restMass).equal([1, 2, 4, 6]));
+}
+
+unittest {
+    auto builder = testBuilder();
+    TestParticle* first;
+    auto scene = builder.addParticle(TestParticle(1, 1))
+        .addParticles(3, (size_t i, ref TestParticle p) {
+            if (i == 0) first = &p;
+            p.restMass = i + 2;
+            p.restMassDensity = 1;
+        })
+        .build();
+
+    assert(scene.particles.length == 4);
+    assert(first is &scene.particles[1]);
+    foreach (i, ref p; scene.particles) assert(p.restMass == i + 1);
+    builder.addParticles(0, (size_t i, ref TestParticle p) { assert(0); });
+    assert(builder.build().particles.length == 0);
+}
+
+unittest {
+    import rsph.config : Config;
+    import rsph_cpu.sph.config : build;
+    import types.vec3 : Vec3;
+
+    auto runtime = Config!(CPU, Model)(new CPU(), Model()).build!(TestParticle, TestParticle[])();
+    auto gravity = Vec3(0, -4, 0);
+    auto builder = runtime.newBuilder()
+        .addForceField(p => gravity)
+        .withIntegrator(SemiImplicitEuler())
+        .addForceField(p => -p.position);
+
+    auto particle = TestParticle(2, 1);
+    particle.position.x = 2;
+    auto scene = builder.addParticle(particle).build();
+    auto other = builder.addParticle(particle).build();
+
+    scene.step(0.5);
+    ref p = scene.particles[0];
+    assert(p.acceleration == Vec3(-2, -4, 0));
+    assert(p.velocity == Vec3(-1, -2, 0));
+    assert(p.position == Vec3(1.5, -1, 0));
+
+    scene.step(0.5);
+    assert(p.acceleration == Vec3(-1.5, -3, 0));
+    other.step(0.5);
+    assert(other.particles[0].acceleration == Vec3.init);
 }
 
 unittest {
