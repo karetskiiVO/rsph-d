@@ -1,12 +1,12 @@
 module rsph_core.traits.utils;
 
-template hasGetter(ObjectType, string name, DataType) {
-    enum hasGetter = is(typeof(mixin("lvalueOf!(const ObjectType)." ~ name)) == DataType);
-}
+import std.traits : Unqual, lvalueOf, rvalueOf;
 
-template hasSetter(ObjectType, string name, DataType) {
-    enum hasSetter = is(typeof({ ObjectType obj; mixin("obj." ~ name) = rvalueOf!DataType; }));
-}
+enum hasGetter(ObjectType, string name, DataType) =
+    is(Unqual!(typeof(__traits(getMember, lvalueOf!(const ObjectType), name))) == DataType);
+
+enum hasSetter(ObjectType, string name, DataType) =
+    __traits(compiles, __traits(getMember, lvalueOf!ObjectType, name) = rvalueOf!DataType);
 
 enum hasSetterAndGetter(ObjectType, string name, DataType) =
     hasGetter!(ObjectType, name, DataType) &&

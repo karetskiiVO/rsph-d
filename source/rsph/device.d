@@ -1,4 +1,8 @@
 module rsph.device;
 
-// TODO: Particle presentation is part of device?
-enum isDevice(T) = true;
+import std.traits : hasUDA;
+
+/// Marks a compute device independently of the simulation it runs.
+struct Device {}
+
+enum isDevice(T) = hasUDA!(T, Device);

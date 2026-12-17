@@ -9,7 +9,7 @@ import rsph_core.traits.physics_domain;
 void update_density(D, Particle, Model)(ref const Model model, ref Particle particle, ref const Particle neighbour)
     if (isSphParticle!(Particle) && isModel!(Model))
 {
-    auto weight = model.kernel().value(particle.position() - neighbour.position(), model.h());
+    auto weight = model.kernel.value(particle.position - neighbour.position, model.h);
 
     particle.density = particle.density + neighbour.restMass * weight;
 }
@@ -18,7 +18,7 @@ void update_density(D, Particle, Model)(ref const Model model, ref Particle part
 void calc_presure(D, Particle, Model)(ref const Model model, ref Particle particle)
     if (isSphParticle!(Particle) && isSphModel!(Model))
 {
-    particle.pressure = model.equation_of_state().pressure(particle.restMassDensity, particle.specificInternalEnergy);
+    particle.pressure = model.equation_of_state.pressure(particle.restMassDensity, particle.specificInternalEnergy);
 }
 
 /// Adds the Newtonian pressure contribution from one neighbour to particle acceleration.
@@ -30,7 +30,7 @@ void calc_internal_acceleration(D, Particle, Model)(ref const Model model, ref P
     auto neighbourFactor = neighbour.pressure / neighbour.density / neighbour.density;
     auto pressureFactor = particleFactor + neighbourFactor;
 
-    auto gradient = model.kernel().gradient(particle.position - neighbour.position, model.h());
+    auto gradient = model.kernel.gradient(particle.position - neighbour.position, model.h());
 
     particle.acceleration = particle.acceleration - gradient * (neighbour.restMass * pressureFactor);
 }
@@ -40,7 +40,7 @@ void calc_internal_acceleration(D, Particle, Model)(ref const Model model, ref P
 void calc_viscosity_acceleration(D, P, M, V)(ref const M model, ref P particle, ref const P neighbour, V dynamicViscosity)
     if (isSphParticle!(P) && isModel!(M) && isViscosityKernel!(D, M.Kernel))
 {
-    auto laplacian = model.kernel().viscosity_laplacian(particle.position - neighbour.position, model.h());
+    auto laplacian = model.kernel.viscosity_laplacian(particle.position - neighbour.position, model.h);
     auto viscosityFactor = dynamicViscosity / particle.density / neighbour.density;
 
     particle.acceleration = particle.acceleration + laplacian * neighbour.restMass * viscosityFactor * (neighbour.velocity - particle.velocity);

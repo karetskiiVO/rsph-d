@@ -3,3 +3,13 @@ description "A minimal D application."
 authors "god"
 copyright "Copyright © 2026, god"
 license "MIT"
+
+buildType "avx" {
+    buildOptions "optimize" "inline"
+    dflags "-mcpu=avx" platform="x86_64-dmd"
+}
+
+buildType "unittest-avx" {
+    buildOptions "unittests" "optimize" "inline"
+    dflags "-mcpu=avx" platform="x86_64-dmd"
+}

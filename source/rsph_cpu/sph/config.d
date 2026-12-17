@@ -5,6 +5,7 @@ import rsph_cpu.device : CPU;
 import rsph_cpu.sph.runtime;
 
 // TODO: make Model sphModel
-Runtime build(Model)(Config!(CPU, Model) config) {
-    return Runtime();
+/// Each scene starts with ParticleStorage.init and appends particles with ~=.
+auto build(Particle, ParticleStorage, Model)(Config!(CPU, Model) config) {
+    return new Runtime!(Model, Particle, ParticleStorage)(config.model, config.device);
 }

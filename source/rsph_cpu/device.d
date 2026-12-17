@@ -1,7 +1,6 @@
 module rsph_cpu.device;
 
-import rsph.device;
+import rsph.device : Device, isDevice;
 
-struct CPU {
-    static assert(isDevice!CPU);
-}
+@Device class CPU {}
+static assert(isDevice!CPU);

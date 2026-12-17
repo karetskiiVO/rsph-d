@@ -1,11 +1,19 @@
-import std.stdio;
-
+import model;
+import particle : SphParticle;
 import rsph.config;
 import rsph_cpu.sph.config;
 import rsph_cpu.device;
 
 void main() {
-	auto device = CPU();
+	auto device = new CPU();
+	auto model = Model();
 
-	auto runtime = Config!(CPU, int)(device, 1).build();
+	alias Particle = SphParticle!(Model.PhysicsDomain);
+	alias ParticleStorage = Particle[];
+	auto runtime = Config!(CPU, Model)(device, model)
+		.build!(Particle, ParticleStorage)();
+
+	auto scene = runtime
+		.newBuilder()
+		.build();
 }
