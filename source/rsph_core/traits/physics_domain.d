@@ -12,7 +12,7 @@ enum isPhysicsDomain(D) = __traits(compiles, {
     // TODO: type assertions
 });
 
-enum isSphDomain(D) = isPhysicsDomain!D && __traits(compiles, {
+enum isSPHDomain(D) = isPhysicsDomain!D && __traits(compiles, {
     alias Mass                   = D.Mass;
     alias Density                = D.Density;
     alias Pressure               = D.Pressure;

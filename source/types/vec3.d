@@ -1,7 +1,7 @@
 /**
  * Double-precision vector math for three-dimensional simulations.
  *
- * Vec3 selects SimdVec3 when the compilation target provides core.simd.double4.
+ * Vec3 selects SIMDVec3 when the compilation target provides core.simd.double4.
  * Otherwise it uses ScalarVec3. Use the same target flags across modules that
  * exchange vectors, since the two representations have different layouts.
  *
@@ -25,8 +25,8 @@ alias ScalarVec3 = Vector3!false;
 
 static if (is(core.simd.double4)) {
     /// The fourth lane is padding and never contributes to a scalar result.
-    alias SimdVec3 = Vector3!true;
-    alias Vec3 = SimdVec3;
+    alias SIMDVec3 = Vector3!true;
+    alias Vec3 = SIMDVec3;
 } else {
     alias Vec3 = ScalarVec3;
 }
@@ -129,9 +129,9 @@ private struct Vector3(bool simd) {
     checkVector!ScalarVec3();
 
     static if (is(core.simd.double4)) {
-        static assert(is(Vec3 == SimdVec3));
-        static assert(SimdVec3.sizeof == core.simd.double4.sizeof);
-        checkVector!SimdVec3();
+        static assert(is(Vec3 == SIMDVec3));
+        static assert(SIMDVec3.sizeof == core.simd.double4.sizeof);
+        checkVector!SIMDVec3();
     } else {
         static assert(is(Vec3 == ScalarVec3));
     }
