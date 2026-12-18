@@ -1,7 +1,7 @@
 module model;
 
 import rsph_core.traits.model : isSPHModel;
-import std.math : PI;
+import std.math : PI, sqrt;
 import types.vec3 : Vec3;
 
 /// Both equations of state use the same particle and kernel units.
@@ -23,6 +23,8 @@ struct PhysicsDomain {
 struct LinearEOS {
 	double stiffness = 1.0; /// Pressure change per unit density.
 
+	@property double soundSpeed() const { return sqrt(stiffness); }
+
 	double pressure(double density, double restDensity, double /* specificInternalEnergy */) const {
 		return stiffness * (density - restDensity);
 	}
@@ -31,6 +33,9 @@ struct LinearEOS {
 /// Ideal gas pressure P = (Γ - 1) ρ u, with Γ = 4/3 by default.
 struct IdealGasEOS {
 	double adiabaticIndex = 4.0 / 3;
+
+	/// Upper bound for the sound speed in the fluid frame, in units of c.
+	@property double soundSpeed() const { return sqrt(adiabaticIndex - 1); }
 
 	double pressure(double density, double /* restDensity */, double specificInternalEnergy) const {
 		import std.exception : enforce;

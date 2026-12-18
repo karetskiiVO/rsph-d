@@ -1,5 +1,5 @@
 /**
- * Special-relativistic ideal-fluid SPH in flat spacetime, c = 1, fixed h.
+ * Special-relativistic SPH in flat spacetime, c = 1, fixed h.
  * See Rosswog, https://arxiv.org/abs/0907.4890, equations (18), (20), (23), (26), (51)-(54).
  *
  * updateDensity sums the computing-frame density Nᵢ = Σⱼ mⱼ W(xᵢ - xⱼ, h), including self once.
@@ -50,15 +50,33 @@ void toConserved(D, Particle, Model)(ref const Model model, ref Particle particl
 /// Accumulate the contribution of neighbour j to particle i. Aᵢ = Pᵢ / Nᵢ².
 /// dSᵢ/dt += -mⱼ (Aᵢ + Aⱼ) ∇ᵢ Wᵢⱼ.
 /// deᵢ/dt += -mⱼ (Aᵢ vⱼ + Aⱼ vᵢ) · ∇ᵢ Wᵢⱼ.
+///
+/// Optional effective viscosity in the computing frame. For r = xᵢ - xⱼ and v = vᵢ - vⱼ,
+/// Fᵢⱼ = 10 μ mⱼ (v · r) ∇ᵢ Wᵢⱼ / (Nᵢ Nⱼ (r² + 0.01 h²)).
+/// dSᵢ/dt += Fᵢⱼ, deᵢ/dt += (vᵢ + vⱼ) · Fᵢⱼ / 2.
+/// The radial projection uses 2(d + 2) in 3D (Price, https://arxiv.org/abs/1012.1885, eq. 97).
 void addInteraction(D, Particle, Model)(ref const Model model, ref Particle particle, ref const Particle neighbour)
     if (isRSPHParticle!Particle && isSPHModel!Model)
 {
     enforce(particle.density > 0 && neighbour.density > 0, "RSPH requires positive particle densities");
     auto a = particle.pressure / particle.density / particle.density;
     auto b = neighbour.pressure / neighbour.density / neighbour.density;
-    auto gradient = model.kernel.gradient(particle.position - neighbour.position, model.h);
+    auto offset = particle.position - neighbour.position;
+    auto gradient = model.kernel.gradient(offset, model.h);
     particle.rates.momentum = particle.rates.momentum - gradient * (neighbour.restMass * (a + b));
     particle.rates.energy -= neighbour.restMass * (neighbour.velocity * a + particle.velocity * b).dot(gradient);
+
+    static if (is(typeof(model.dynamicViscosity))) {
+        if (model.dynamicViscosity > 0) {
+            auto radial = (particle.velocity - neighbour.velocity).dot(offset);
+            auto distanceSquared = offset.lengthSquared + 0.01 * model.h * model.h;
+            auto scale = 10 * model.dynamicViscosity * neighbour.restMass / (particle.density * neighbour.density);
+            auto viscousForce = gradient * (scale * radial / distanceSquared);
+            // Equal and opposite pair forces do work at the same mean velocity.
+            particle.rates.momentum += viscousForce;
+            particle.rates.energy += 0.5 * (particle.velocity + neighbour.velocity).dot(viscousForce);
+        }
+    }
 }
 
 /// Recover v, u and P at the updated density N. The EOS must have a unique physical root.

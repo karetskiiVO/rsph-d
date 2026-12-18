@@ -220,6 +220,38 @@ unittest {
 }
 
 unittest {
+    // Viscous work transfers kinetic energy to heat without changing the pair totals.
+    GasModel gas;
+    gas.dynamicViscosity = 0.05;
+    auto a = TestParticle(2, 1);
+    auto b = TestParticle(3, 1);
+    a.density = 2;
+    b.density = 4;
+    a.position.x = -0.25;
+    b.position.x = 0.25;
+    a.velocity.x = 0.6;
+    b.velocity.x = -0.2;
+    addInteraction!Domain(gas, a, b);
+    addInteraction!Domain(gas, b, a);
+    assert(a.rates.momentum.x < 0 && b.rates.momentum.x > 0);
+    assert((a.rates.momentum * a.restMass + b.rates.momentum * b.restMass).length < 1e-12);
+    assert(abs(a.rates.energy * a.restMass + b.rates.energy * b.restMass) < 1e-12);
+    assert(isClose(a.rates.energy, 0.2 * a.rates.momentum.x));
+    assert(a.rates.energy > a.velocity.dot(a.rates.momentum));
+    assert(b.rates.energy > b.velocity.dot(b.rates.momentum));
+
+    // A rigid rotation has no relative motion along the line of centres.
+    a.rates = TestParticle.Rates.init;
+    a.velocity = Domain.Velocity(0, 0.5, 0);
+    b.velocity = -a.velocity;
+    addInteraction!Domain(gas, a, b);
+    assert(a.rates == TestParticle.Rates.init);
+    b.position = a.position;
+    addInteraction!Domain(gas, a, b);
+    assert(a.rates == TestParticle.Rates.init);
+}
+
+unittest {
     // One explicit step. All rates must be computed before moving any particle.
     GasModel gas;
     auto particles = [TestParticle(2, 1), TestParticle(3, 1)];
