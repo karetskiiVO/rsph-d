@@ -1,7 +1,7 @@
 module model;
 
 import rsph_core.traits.model : isModel;
-import std.math : PI;
+import std.math : PI, sqrt;
 import types.vec3 : Vec3;
 
 struct Model {
@@ -51,6 +51,11 @@ struct Model {
 	/// Linear pressure law for an isothermal fluid.
 	struct EquationOfState {
 		double stiffness = 1.0; /// Pressure change per unit density.
+
+		/// For the linear pressure law, c² = dp/density = stiffness.
+		@property double soundSpeed() const {
+			return sqrt(stiffness);
+		}
 
 		/// Pressure vanishes at the particle's reference density.
 		double pressure(double density, double restDensity, double /* specificInternalEnergy */) const {

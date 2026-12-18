@@ -1,6 +1,7 @@
 module rsph_cpu.sph.scene;
 
 import rsph_cpu.sph.spatial_hash : SpatialHash;
+import rsph_core.generic.sph : TimeStepConfig;
 import std.algorithm.mutation : swap;
 import std.exception : enforce;
 import std.range.primitives : isInfinite;
@@ -108,6 +109,8 @@ struct SceneBuilderWithIntegrator(Runtime, Integrator) {
 class Scene(Runtime, Integrator) {
     alias Particle = Runtime.Particle;
     alias ParticleStorage = Runtime.ParticleStorage;
+    private alias D = Particle.PhysicsDomain;
+    private enum hasViscosity = is(typeof(runtime.model.dynamicViscosity));
 
     private Runtime runtime;
     private Integrator integrator;
@@ -120,17 +123,49 @@ class Scene(Runtime, Integrator) {
         this.integrator = integrator;
     }
 
-    void step()(Particle.PhysicsDomain.Time dt) {
+    void step()(D.Time dt) {
+        import std.math : isFinite;
+
+        enforce(dt > 0 && isFinite(dt), "SPH requires a finite, positive time step");
+        computeAccelerations();
+        integrate(dt);
+    }
+
+    /// Use the current forces and densities to choose one common step for all particles.
+    D.Time stepAdaptive()(TimeStepConfig!(D.Length, D.Time) config) {
+        import rsph_core.generic.sph : TimeStepState, calcDt;
+        import std.algorithm : max;
+        import std.math : isFinite, sqrt;
+
+        computeAccelerations();
+        TimeStepState!(D.Length) state;
+        state.maxSoundSpeed = runtime.model.equationOfState.soundSpeed;
+        D.Length speedSquared = 0;
+        D.Length accelerationSquared = 0;
+        foreach (ref p; particles[]) {
+            auto v2 = p.velocity.lengthSquared;
+            auto a2 = p.acceleration.lengthSquared;
+            enforce(isFinite(v2) && isFinite(a2), "Nonfinite velocity or acceleration");
+            speedSquared = max(speedSquared, v2);
+            accelerationSquared = max(accelerationSquared, a2);
+            static if (hasViscosity) {
+                state.maxKinematicViscosity = max(state.maxKinematicViscosity, runtime.model.dynamicViscosity / p.density);
+            }
+        }
+        state.maxSpeed = sqrt(speedSquared);
+        state.maxAcceleration = sqrt(accelerationSquared);
+        auto dt = calcDt!D(runtime.model.h, state, config);
+        integrate(dt);
+        return dt;
+    }
+
+    private void computeAccelerations()() {
         import sph = rsph_core.generic.sph;
         import std.math : isFinite;
         import std.traits : isFloatingPoint;
 
-        alias D = Particle.PhysicsDomain;
-        enforce(dt > 0 && isFinite(dt), "SPH requires a finite, positive time step");
         enforce(runtime.model.h > 0 && isFinite(runtime.model.h), "SPH requires a finite, positive smoothing length");
 
-        // TODO: I'm not really sure
-        enum hasViscosity = is(typeof(runtime.model.dynamicViscosity));
         static if (hasViscosity) {
             auto mu = runtime.model.dynamicViscosity;
             enforce(mu >= 0 && isFinite(mu), "SPH requires finite, nonnegative dynamic viscosity");
@@ -164,7 +199,9 @@ class Scene(Runtime, Integrator) {
                 p.acceleration = acceleration;
             }
         });
+    }
 
+    private void integrate()(D.Time dt) {
         runtime.device.each(particles, (ref Particle p) {
             integrator.integrate(p, dt);
         });
@@ -187,6 +224,32 @@ version (unittest) {
         auto runtime = Config!(CPU, Model)(new CPU(settings), model).build!(TestParticle, Storage)();
         return runtime.newBuilder().withIntegrator(SemiImplicitEuler());
     }
+}
+
+unittest {
+    import types.vec3 : Vec3;
+
+    Model model;
+    model.equationOfState.stiffness = 25;
+    auto scene = testBuilder(model)
+        .addForceField(p => Vec3(100, 0, 0))
+        .addParticle(TestParticle(1, 1))
+        .build();
+    auto config = TimeStepConfig!(double, double)(maxDt: 1, cfl: 0.2);
+    auto dt = scene.stepAdaptive(config);
+    assert(isClose(dt, 0.025));
+    assert(isClose(scene.particles[0].velocity.x, 100 * dt));
+    assert(isClose(scene.particles[0].position.x, 100 * dt * dt));
+    config.cfl = 0.05;
+    assert(isClose(scene.stepAdaptive(config), 0.05 / (5 + 2.5)));
+}
+
+unittest {
+    Model model;
+    model.dynamicViscosity = 10;
+    auto scene = testBuilder(model).addParticle(TestParticle(0.125, 1)).build();
+    auto dt = scene.stepAdaptive(TimeStepConfig!(double, double)(maxDt: 1));
+    assert(isClose(dt, 0.125 * scene.particles[0].density / model.dynamicViscosity));
 }
 
 unittest {
