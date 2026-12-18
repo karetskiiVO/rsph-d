@@ -1,23 +1,54 @@
 module model;
 
-import rsph_core.traits.model : isModel;
+import rsph_core.traits.model : isSPHModel;
 import std.math : PI;
 import types.vec3 : Vec3;
 
-struct Model {
-	struct PhysicsDomain {
-		alias Time = double;
-		alias Length = double;
-		alias Mass = double;
-		alias Force = Vec3;
-		alias Position = Vec3;
-		alias Displacement = Vec3;
-		alias Velocity = Vec3;
-		alias Acceleration = Vec3;
-		alias Density = double;
-		alias Pressure = double;
-		alias SpecificInternalEnergy = double;
+/// Both equations of state use the same particle and kernel units.
+struct PhysicsDomain {
+	alias Time = double;
+	alias Length = double;
+	alias Mass = double;
+	alias Force = Vec3;
+	alias Position = Vec3;
+	alias Displacement = Vec3;
+	alias Velocity = Vec3;
+	alias Acceleration = Vec3;
+	alias Density = double;
+	alias Pressure = double;
+	alias SpecificInternalEnergy = double;
+}
+
+/// Linear pressure law for an isothermal fluid. P = k (ρ - ρ₀).
+struct LinearEOS {
+	double stiffness = 1.0; /// Pressure change per unit density.
+
+	double pressure(double density, double restDensity, double /* specificInternalEnergy */) const {
+		return stiffness * (density - restDensity);
 	}
+}
+
+/// Ideal gas pressure P = (Γ - 1) ρ u, with Γ = 4/3 by default.
+struct IdealGasEOS {
+	double adiabaticIndex = 4.0 / 3;
+
+	double pressure(double density, double /* restDensity */, double specificInternalEnergy) const {
+		import std.exception : enforce;
+
+		enforce(adiabaticIndex > 1 && adiabaticIndex <= 2, "RSPH requires 1 < adiabatic index <= 2");
+		return (adiabaticIndex - 1) * density * specificInternalEnergy;
+	}
+}
+
+/// Default model for the Newtonian scene.
+alias Model = ModelWithEOS!LinearEOS;
+
+/// Select the pressure law at compile time, e.g. ModelWithEOS!IdealGasEOS.
+struct ModelWithEOS(EOS) {
+	alias PhysicsDomain = .PhysicsDomain;
+	alias LinearEOS = .LinearEOS;
+	alias IdealGasEOS = .IdealGasEOS;
+	alias EquationOfState = EOS;
 
 	/// Three-dimensional SPH kernels with support radius h.
 	struct Kernel {
@@ -48,16 +79,6 @@ struct Model {
 		}
 	}
 
-	/// Linear pressure law for an isothermal fluid.
-	struct EquationOfState {
-		double stiffness = 1.0; /// Pressure change per unit density.
-
-		/// Pressure vanishes at the particle's reference density.
-		double pressure(double density, double restDensity, double /* specificInternalEnergy */) const {
-			return stiffness * (density - restDensity);
-		}
-	}
-
 	Kernel kernel;                    /// Spatial smoothing functions.
 	EquationOfState equationOfState;  /// Fluid pressure law.
 	double dynamicViscosity = 0;      /// Zero disables viscosity.
@@ -71,4 +92,5 @@ struct Model {
 	@property PhysicsDomain.Length h() const { return smoothingLength; }
 }
 
-static assert(isModel!Model);
+static assert(isSPHModel!Model);
+static assert(isSPHModel!(ModelWithEOS!IdealGasEOS));

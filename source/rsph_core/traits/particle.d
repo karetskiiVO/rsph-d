@@ -17,3 +17,10 @@ enum isSPHParticle(P) = isParticle!P &&
     hasSetterAndGetter!(P, "density",                P.PhysicsDomain.Density) &&
     hasSetterAndGetter!(P, "pressure",               P.PhysicsDomain.Pressure) &&
     hasSetterAndGetter!(P, "specificInternalEnergy", P.PhysicsDomain.SpecificInternalEnergy);
+
+enum isRSPHParticle(P) = isSPHParticle!P &&
+    is(typeof(P.conserved)) && is(typeof(P.rates)) &&
+    hasSetterAndGetter!(typeof(P.conserved), "momentum", P.PhysicsDomain.Velocity) &&
+    hasSetterAndGetter!(typeof(P.conserved), "energy", P.PhysicsDomain.SpecificInternalEnergy) &&
+    hasSetterAndGetter!(typeof(P.rates), "momentum", P.PhysicsDomain.Acceleration) &&
+    hasSetterAndGetter!(typeof(P.rates), "energy", typeof(P.PhysicsDomain.SpecificInternalEnergy.init / P.PhysicsDomain.Time.init));
